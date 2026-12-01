@@ -1,56 +1,75 @@
-import 'dart:convert';
+import 'package:jwt_io/src/jwt.dart';
 
+/// One-line helpers that decode a token and read a single thing from it.
+///
 /// In its compact form, JSON Web Tokens consist of three parts separated
 /// by dots (.), which are:
 ///   * Header
 ///   * Payload
 ///   * Signature
 /// Therefore, a JWT typically looks like the following: xxxxx.yyyyy.zzzzz
-class JwtToken {
+///
+/// Every helper decodes the token again. To read several things from the same
+/// token, or to read its claims with their proper types, parse it once with
+/// [Jwt.parse] instead.
+///
+/// The signature of the token is **not verified**.
+//
+// `JwtToken.payload(...)` and friends are the package's long-standing API, so
+// the helpers stay grouped in a class rather than becoming top-level
+// functions. The class is a pure namespace (`abstract final`), so it has no
+// constructor to declare either.
+// ignore: avoid_classes_with_only_static_members, use_primary_constructors
+abstract final class JwtToken {
   /// The header typically consists of two parts: the type of the token,
   /// which is JWT, and the signing algorithm being used,
   /// such as HMAC SHA256 or RSA.
-  static Map<String, dynamic> header(String token) {
-    final payloadBase64 = token.split(".")[0];
-    final normalizedPayload = base64.normalize(payloadBase64);
-    final payloadString = utf8.decode(base64.decode(normalizedPayload));
-    return json.decode(payloadString) as Map<String, dynamic>;
-  }
+  ///
+  /// Throws a [FormatException] if [token] is not a well-formed JWT.
+  static Map<String, dynamic> header(String token) =>
+      Map.of(Jwt.parse(token).header);
 
   /// The second part of the token is the payload, which contains the claims.
   /// Claims are statements about an entity and additional data.
   /// There are three types of claims: registered, public, and private claims.
-  static Map<String, dynamic> payload(String token) {
-    final payloadBase64 = token.split(".")[1];
-    final normalizedPayload = base64.normalize(payloadBase64);
-    final payloadString = utf8.decode(base64.decode(normalizedPayload));
-    return json.decode(payloadString) as Map<String, dynamic>;
-  }
+  ///
+  /// Throws a [FormatException] if [token] is not a well-formed JWT.
+  static Map<String, dynamic> payload(String token) =>
+      Map.of(Jwt.parse(token).payload);
 
   /// Checks when the JWT must not be accepted for processing.
-  static bool isExpired(String token) {
-    try {
-      final expirationDate = getExpirationDate(token);
-      return DateTime.now().isAfter(expirationDate);
-    } catch (error) {
-      return true;
-    }
-  }
+  ///
+  /// Returns `true` if the expiration time of [token] has passed, and also if
+  /// [token] is not a well-formed JWT. A token without an `exp` claim does
+  /// not expire, so the result is `false` for it, as it is for a token whose
+  /// `exp` claim does not hold a time.
+  static bool isExpired(String token) =>
+      Jwt.tryParse(token)?.isExpired() ?? true;
 
   /// Identifies the expiration time on or after which the JWT must not be
-  /// accepted for processing.
-  static DateTime getExpirationDate(String token) {
-    final decodedToken = payload(token);
-    final expirationDate = DateTime.fromMillisecondsSinceEpoch(0)
-        .add(Duration(seconds: decodedToken['exp'] as int));
-    return expirationDate;
-  }
+  /// accepted for processing, in the local time zone.
+  ///
+  /// Throws a [FormatException] if [token] is not a well-formed JWT, or if
+  /// it has no `exp` claim that holds a time. See [Jwt.expiresAt] for a
+  /// variant that returns `null` when the token does not expire.
+  static DateTime getExpirationDate(String token) =>
+      switch (Jwt.parse(token).expiresAt) {
+        final expiresAt? => expiresAt.toLocal(),
+        null => throw const FormatException(
+          'The JWT has no "exp" claim that holds a time.',
+        ),
+      };
 
-  /// Identifies the time at which the JWT was issued.
-  static Duration getTokenTime(String token) {
-    final decodedToken = payload(token);
-    final expirationDate = DateTime.fromMillisecondsSinceEpoch(0)
-        .add(Duration(seconds: decodedToken["iat"] as int));
-    return DateTime.now().difference(expirationDate);
-  }
+  /// Identifies how long ago the JWT was issued.
+  ///
+  /// Throws a [FormatException] if [token] is not a well-formed JWT, or if
+  /// it has no `iat` claim that holds a time. See [Jwt.age] for a variant
+  /// that returns `null` instead.
+  static Duration getTokenTime(String token) =>
+      switch (Jwt.parse(token).age()) {
+        final age? => age,
+        null => throw const FormatException(
+          'The JWT has no "iat" claim that holds a time.',
+        ),
+      };
 }
