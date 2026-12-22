@@ -51,12 +51,48 @@ void main() {
   stdout.writeln(accessToken.scopes); // [openid, profile, orders:read]
   stdout.writeln(accessToken.hasScope('orders:read')); // true
 
-  // The signature is not verified, but what a signature check needs is there
-  // as bytes. The README shows how to verify a token with package:crypto.
-  stdout.writeln(accessToken.signingInputBytes.length); // 113
-  stdout.writeln(accessToken.signatureBytes.length); // 32
+  // Everything so far only decodes a token, and anyone can craft one. Before a
+  // server trusts a token, it must verify it with a public key of the issuer.
+  // Issuers publish their keys as a JWK Set.
+  final keys = JwtKeySet.parse('''
+{
+  "keys": [
+    {
+      "kty": "EC",
+      "crv": "P-256",
+      "kid": "ec-1",
+      "x": "pF9jbHSCj4uIRp-kyjQceVntDIN4KXUP0xhYUWKdYo0",
+      "y": "G7l81GJeEMmzyiWJpsD__Lv_5Cmq1gs2S7SHzqVQtnU"
+    }
+  ]
+}''');
+  final signedToken = Jwt.parse(
+    'eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImVjLTEifQ.eyJpc3MiOiJodHRwczovL2F1dGguZXhhbXBsZS5jb20iLCJzdWIiOiJqYW5lIiwiYXVkIjpbIm9yZGVycyIsImJpbGxpbmciXSwiaWF0IjoxNzY3MjY4ODAwLCJuYmYiOjE3NjcyNjg4MDAsImV4cCI6NDg5MTQwNjQwMH0.PUqE__69_H_Pyv6h7dUcrVoX7cvg5yVRu1Q_gh1poXYAfY3goCysdAyTpaok0bpEJntR3j8IHmGMqDiRiqFvUg',
+  );
+
+  printVerdict(signedToken, keys);
 
   // JwtToken offers one-line shortcuts for when you need a single thing.
   stdout.writeln(JwtToken.payload(token)['name']); // Gustavo
   stdout.writeln(JwtToken.isExpired(token)); // false
+}
+
+/// Prints whether the issuer that published [keys] signed [jwt] for `orders`,
+/// and whether it can still be used.
+void printVerdict(Jwt jwt, JwtKeySet keys) {
+  final key = keys.keyFor(jwt);
+  if (key == null) {
+    // The issuer may have new keys, so this is the time to download them again.
+    stdout.writeln('The issuer has not published the key of the token.');
+    return;
+  }
+
+  try {
+    jwt.verify(key, issuer: 'https://auth.example.com', audience: 'orders');
+    stdout.writeln('The token can be trusted.');
+  } on JwtExpiredException catch (exception) {
+    stdout.writeln('The token expired on ${exception.expiresAt}.');
+  } on JwtException catch (exception) {
+    stdout.writeln('The token is not accepted: ${exception.message}');
+  }
 }

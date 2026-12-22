@@ -1,6 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:jwt_io/src/json_object.dart';
+import 'package:jwt_io/src/jwt_exception.dart';
+import 'package:jwt_io/src/jwt_key.dart';
+import 'package:ktx/collections.dart';
+
 /// A decoded JSON Web Token (JWT), as defined by RFC 7519.
 ///
 /// Create one with [Jwt.parse], or with [Jwt.tryParse] when the input may not
@@ -16,10 +21,11 @@ import 'dart:typed_data';
 /// print(jwt.isExpired());
 /// ```
 ///
-/// A [Jwt] only *decodes* a token. Its signature is **not verified**, so the
-/// claims must not be trusted to make security decisions. To verify a token
-/// with a cryptography library of your choice, use [signingInputBytes] and
-/// [signatureBytes].
+/// Parsing only *decodes* the token. Its signature is **not verified**, so the
+/// claims must not be trusted to make security decisions until [verify]
+/// accepts the token. For an algorithm that [JwtKey] does not support, check
+/// that [algorithm] is the one that you expect, and give [signingInputBytes]
+/// and [signatureBytes] to a library that supports it.
 ///
 /// Parsing checks the structure of the token and nothing else. A registered
 /// claim that is present but does not have the type RFC 7519 gives it reads as
@@ -93,6 +99,10 @@ final class Jwt._(
   final DateTime? issuedAt = _numericDate(payload['iat']);
 
   /// The `jti` claim: a unique identifier for the token.
+  ///
+  /// Use it to recognize a token, such as one that was revoked. Comparing the
+  /// [token] itself is not enough, because anyone who has an `ES256` token can
+  /// change its signature into another one that is valid too.
   final String? jwtId = _as<String>(payload['jti']);
 
   /// The `scope` claim: the scopes that an OAuth 2.0 access token grants.
@@ -114,12 +124,12 @@ final class Jwt._(
   /// base64url-encoded JSON object. Segments are accepted with or without
   /// base64 padding.
   ///
-  /// The signature is not verified.
+  /// The signature is not verified, see [verify].
   factory parse(String token) => switch (token.split('.')) {
     [final header, final payload, final signature] => Jwt._(
       token,
-      _decodeJsonObject(header, 'header'),
-      _decodeJsonObject(payload, 'payload'),
+      _decodeSegment(header, 'header'),
+      _decodeSegment(payload, 'payload'),
       signature,
     ),
     [_, _, _, _, _] => throw const FormatException(
@@ -156,7 +166,7 @@ final class Jwt._(
   /// Throws a [FormatException] if [value] is not `Bearer` followed by a
   /// token, or if that token is not a well-formed JWT, as [Jwt.parse] does.
   ///
-  /// The signature is not verified.
+  /// The signature is not verified, see [verify].
   factory fromAuthorizationHeader(String value) =>
       switch (_bearerCredentials.firstMatch(value)) {
         final credentials? => Jwt.parse(credentials.group(1)!),
@@ -189,7 +199,8 @@ final class Jwt._(
   ///
   /// A number can also be read as an [int] when it is whole, and as a
   /// [double] in every case, however the token spells it: both `3` and `3.0`
-  /// can be read as either.
+  /// can be read as either. The web cannot hold whole numbers beyond 2^53
+  /// exactly, so there they are rounded in [payload], and not read as an [int].
   T? claim<T extends Object>(String name) => switch (payload[name]) {
     // Whether a JSON number is decoded as an int or as a double depends on
     // how it is spelled and on the platform, so both are offered as either.
@@ -221,6 +232,128 @@ final class Jwt._(
   /// }
   /// ```
   bool hasScope(String scope) => scopes.contains(scope);
+
+  /// Verifies that the token can be trusted: it is signed with [key], and
+  /// [validateClaims] accepts its claims.
+  ///
+  /// ```dart
+  /// try {
+  ///   jwt.verify(key, issuer: 'https://auth.example.com', audience: 'orders');
+  ///   // The issuer signed this token for you, and it has not expired.
+  /// } on JwtException {
+  ///   // Reject the request.
+  /// }
+  /// ```
+  ///
+  /// Always pass the [issuer] that you expect, and the [audience] that stands
+  /// for you. A token that is meant for an audience is not accepted without
+  /// one, because it may be meant for someone else.
+  ///
+  /// Throws a [JwtSignatureException] if [isSignedBy] does not accept [key].
+  /// The claims are checked after that, and [validateClaims] describes the
+  /// exceptions that they cause.
+  void verify(
+    JwtKey key, {
+    String? issuer,
+    String? audience,
+    Duration leeway = .zero,
+    DateTime? now,
+  }) {
+    if (_findSignatureProblem(key) case final problem?) {
+      throw JwtSignatureException(problem);
+    }
+
+    validateClaims(
+      issuer: issuer,
+      audience: audience,
+      leeway: leeway,
+      now: now,
+    );
+  }
+
+  /// Checks the claims of the token, without verifying its signature.
+  ///
+  /// Use it in an app that receives a token from its own server and has no key
+  /// to verify it with. To decide whether a token can be trusted, use [verify]
+  /// instead, which checks the claims as well.
+  ///
+  /// The token must be issued by [issuer], unless it is omitted. It must be
+  /// meant for [audience], which may be one of several in the token. When
+  /// [audience] is omitted, the token must not have an `aud` claim at all, as
+  /// RFC 7519 requires. The current time must be on or after [notBefore] and
+  /// before [expiresAt], for a token that has these claims.
+  ///
+  /// [now] defaults to the current time. Pass a [leeway] of a minute or less
+  /// to make up for clocks that are not perfectly in sync.
+  ///
+  /// Throws a [JwtException]:
+  ///
+  /// - a [JwtClaimException] if the `iss` or the `aud` claim does not hold
+  ///   what is expected, or if the `nbf` or the `exp` claim does not hold a
+  ///   time;
+  /// - a [JwtNotYetValidException] if the token cannot be used yet;
+  /// - a [JwtExpiredException] if the token has expired. This is checked last,
+  ///   so it means that nothing else is wrong with the claims, and that a new
+  ///   token would solve the problem.
+  void validateClaims({
+    String? issuer,
+    String? audience,
+    Duration leeway = .zero,
+    DateTime? now,
+  }) {
+    if (issuer != null && issuer != this.issuer) {
+      throw const JwtClaimException(
+        'iss',
+        'The "iss" claim does not hold the expected issuer.',
+      );
+    }
+    if (audience == null && payload.containsKey('aud')) {
+      throw const JwtClaimException(
+        'aud',
+        'The token has an "aud" claim, but no audience is expected.',
+      );
+    }
+    if (audience != null && !this.audience.contains(audience)) {
+      throw const JwtClaimException(
+        'aud',
+        'The "aud" claim does not hold the expected audience.',
+      );
+    }
+
+    // These claims read as absent when they do not hold a time. The issuer did
+    // set a limit in that case, so the token must not pass as one without.
+    for (final (name, time) in [('nbf', notBefore), ('exp', expiresAt)]) {
+      if (time == null && payload.containsKey(name)) {
+        throw JwtClaimException(
+          name,
+          'The "$name" claim does not hold a time.',
+        );
+      }
+    }
+
+    if (isNotYetValid(now: now, leeway: leeway)) {
+      throw JwtNotYetValidException(notBefore!);
+    }
+    if (isExpired(now: now, leeway: leeway)) {
+      throw JwtExpiredException(expiresAt!);
+    }
+  }
+
+  /// Whether the token is signed with [key].
+  ///
+  /// This says nothing about the claims: the token may have expired, or be
+  /// meant for someone else. Use [verify] to check them too.
+  ///
+  /// A token whose header has a `crit` parameter is never accepted. It lists
+  /// extensions that must be understood to verify the token, and this package
+  /// supports none.
+  bool isSignedBy(JwtKey key) => _findSignatureProblem(key) == null;
+
+  String? _findSignatureProblem(JwtKey key) => key.findProblem(
+    header: header,
+    signingInput: signingInput,
+    signature: signature,
+  );
 
   /// The part of the [token] that its [signature] is computed over: the
   /// encoded header and payload, joined by a dot.
@@ -334,7 +467,7 @@ List<String> _stringList(Object? value) => switch (value) {
 /// spaces separate the scopes, or an array of strings.
 List<String> _scopes(Object? value) => switch (value) {
   final String text => List.unmodifiable(
-    text.split(' ').where((scope) => scope.isNotEmpty),
+    text.split(' ').filterNot((scope) => scope.isEmpty),
   ),
   _ => _stringList(value),
 };
@@ -351,8 +484,8 @@ Uint8List _decodeSignature(String signature) {
   try {
     return base64Url.decode(base64Url.normalize(signature));
   } on FormatException {
-    // Like the errors of [_decodeJsonObject], the message does not quote
-    // what could not be decoded.
+    // Like the errors of [decodeJsonObject], the message does not quote what
+    // could not be decoded.
     throw const FormatException(
       'The signature of the JWT is not base64url-encoded.',
     );
@@ -386,29 +519,17 @@ const _maxSafeInteger = 9_007_199_254_740_991;
 
 /// Decodes [segment], the base64url-encoded JSON object that makes up the
 /// [part] of a token, into a map that cannot be modified.
-Map<String, dynamic> _decodeJsonObject(String segment, String part) {
+Map<String, dynamic> _decodeSegment(String segment, String part) {
+  final String source;
   try {
-    final bytes = base64Url.decode(base64Url.normalize(segment));
-    if (json.decode(utf8.decode(bytes))
-        case final Map<String, dynamic> object) {
-      // Copying the object also makes the web, which converts decoded JSON
-      // lazily, convert its values here rather than when they are first read.
-      return Map.unmodifiable(object);
-    }
+    source = utf8.decode(base64Url.decode(base64Url.normalize(segment)));
   } on FormatException {
-    // The message says nothing about what could not be decoded, so that the
-    // content of a token does not leak into logs through an error. On the
-    // web, the message of the caught exception quotes the JSON.
+    // Like the errors of [decodeJsonObject], the message does not quote what
+    // could not be decoded.
     throw FormatException(
-      'The $part of the JWT is not base64url-encoded JSON.',
+      'The $part of the JWT is not base64url-encoded text.',
     );
-    // JSON that is nested deeply enough exhausts the stack on the web. A
-    // token is untrusted input, so that is reported like any other token
-    // that cannot be decoded.
-    // ignore: avoid_catching_errors
-  } on StackOverflowError {
-    throw FormatException('The $part of the JWT is nested too deeply.');
   }
 
-  throw FormatException('The $part of the JWT is not a JSON object.');
+  return decodeJsonObject(source, name: '$part of the JWT');
 }

@@ -13,7 +13,8 @@ import 'package:jwt_io/src/jwt.dart';
 /// token, or to read its claims with their proper types, parse it once with
 /// [Jwt.parse] instead.
 ///
-/// The signature of the token is **not verified**.
+/// The signature of the token is **not verified**. To verify it, use
+/// [Jwt.verify].
 //
 // `JwtToken.payload(...)` and friends are the package's long-standing API, so
 // the helpers stay grouped in a class rather than becoming top-level

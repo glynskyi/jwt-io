@@ -11,23 +11,29 @@ A JWT decoder and parser for Dart and Flutter. JWT_IO decodes a JSON Web Token
 (JWT, RFC 7519), such as the access token or the ID token that an OAuth 2.0 or
 OpenID Connect (OIDC) sign-in gives your app, and reads its header, its
 payload and its claims with proper Dart types: who issued the token, which
-scopes it grants, when it expires.
+scopes it grants, when it expires. It also verifies the signature of a token
+with the public key of its issuer.
 
 - **Typed claims.** `jwt.expiresAt` is a `DateTime?` and `jwt.audience` is a
   `List<String>`. Your own claims are read with their type too.
 - **Expiration handled for you.** Know if a token is expired, allow a leeway
   for clock skew, and refresh the token before its expiry.
+- **Verified in one call.** `jwt.verify` checks an `RS256`, `ES256` or `HS256`
+  signature, the issuer, the audience and the expiration time. It reads the
+  keys that issuers publish as a JWK Set (JWKS).
 - **Ready for HTTP.** Parse the `Bearer` token of an `Authorization` header
   and read its OAuth scopes.
-- **Predictable.** An invalid token is always a `FormatException`, and the
-  package behaves the same on the Dart VM, on the web and in WebAssembly
-  (Wasm).
-- **No dependencies.**
+- **Predictable.** A string that is not a JWT is always a `FormatException`,
+  and the package behaves the same on the Dart VM, on the web and in
+  WebAssembly (Wasm).
+- **Pure Dart.** There is no native code, and there are only two small
+  dependencies: [`crypto`](https://pub.dev/packages/crypto) for SHA-256 and
+  [`ktx`](https://pub.dev/packages/ktx) for collections.
 
-> **JWT_IO does not verify signatures.** Anyone can craft a token that decodes
-> without errors. Use the decoded claims to drive your UI or to decide when to
-> refresh a token, and never to decide whether a token can be trusted, unless
-> you [verify its signature](#verify-the-signature) first.
+> **Decoding is not verifying.** Anyone can craft a token that decodes without
+> errors. Use the decoded claims to drive your UI or to decide when to refresh
+> a token. To decide whether a token can be trusted,
+> [verify it](#verify-a-token) first.
 
 ## Getting started
 
@@ -64,6 +70,82 @@ if (jwt == null) {
   // Not a JWT.
 }
 ```
+
+#### Verify a token
+
+A server must verify a token before it trusts what the token says. The issuer
+publishes the public keys for that as a JWK Set, at an address that often ends
+with `jwks.json`. Download the keys, keep them, and find the one that the token
+is signed with:
+
+```dart
+final keys = JwtKeySet.parse(response.body);
+
+final jwt = Jwt.parse(token);
+final key = keys.keyFor(jwt);
+if (key == null) {
+  // Reject the token. The issuer may have new keys, so download them again,
+  // but not for every such token.
+  return;
+}
+
+jwt.verify(
+  key,
+  issuer: 'https://auth.example.com',
+  audience: 'orders',
+  leeway: const Duration(seconds: 30),
+);
+// The issuer signed this token for you, and it has not expired.
+```
+
+Always pass the issuer that you expect, and the audience that stands for you.
+A token with an `aud` claim is not accepted without an audience, because it may
+be meant for someone else. Some issuers leave `aud` out of their access tokens:
+then leave the audience out too, and check the claim that they use instead,
+such as `client_id`.
+
+`verify` throws a `JwtException` when it does not accept the token, with one
+subclass for each reason:
+
+| Exception                 | Reason                                                |
+| ------------------------- | ----------------------------------------------------- |
+| `JwtSignatureException`   | The token is not signed with the key                  |
+| `JwtClaimException`       | A claim is wrong; its `claim` is `iss`, for example   |
+| `JwtNotYetValidException` | The token cannot be used yet                          |
+| `JwtExpiredException`     | The token has expired, and nothing else is wrong      |
+
+The key decides which algorithm a token must use, so a forged token has no say
+in it:
+
+| Algorithm | Key                                                            |
+| --------- | -------------------------------------------------------------- |
+| `RS256`   | `JwtKey.fromJwk`, with an RSA key of at least 2048 bits        |
+| `ES256`   | `JwtKey.fromJwk`, with an EC key of the P-256 curve            |
+| `HS256`   | `JwtKey.hs256`, with a shared secret of at least 32 bytes      |
+
+```dart
+final key = JwtKey.hs256(utf8.encode(secret));
+```
+
+Keep such a secret on your server. Everyone who installs an app that contains
+it can read it, and sign tokens with it.
+
+For any other algorithm, check that `jwt.algorithm` is the one you expect and
+that `jwt.header` has no `crit` parameter. Then give `jwt.signingInputBytes`
+(the data that is signed) and `jwt.signatureBytes` (the decoded signature) to a
+library that implements the algorithm.
+
+#### Validate the claims without a key
+
+An app usually has no key, and gets its tokens straight from its own server.
+`jwt.validateClaims` checks the same claims as `verify`, and throws the same
+exceptions, but does not look at the signature:
+
+```dart
+jwt.validateClaims(issuer: 'https://auth.example.com', audience: 'my-app');
+```
+
+To check the signature and nothing else, use `jwt.isSignedBy(key)`.
 
 #### Read the registered claims
 
@@ -180,41 +262,6 @@ final jwt = Jwt.fromAuthorizationHeader('Bearer eyJhbGciOiJIUzI1NiJ9...');
 It throws a `FormatException` if the value is not `Bearer` followed by a JWT.
 `Jwt.tryFromAuthorizationHeader` returns `null` instead.
 
-#### Verify the signature
-
-JWT_IO does not verify signatures itself, and gives you what a signature check
-needs: `jwt.algorithm`, `jwt.signingInputBytes` (the data that is signed) and
-`jwt.signatureBytes` (the decoded signature). With
-[`package:crypto`](https://pub.dev/packages/crypto), a token that is signed
-with HMAC SHA-256 (`HS256`) is verified like this:
-
-```dart
-import 'package:crypto/crypto.dart';
-import 'package:jwt_io/jwt_io.dart';
-
-bool isSignedWith(String token, List<int> secret) {
-  try {
-    final jwt = Jwt.parse(token);
-
-    // Accept only the algorithm you expect, never the one the token names.
-    if (jwt.algorithm != 'HS256') return false;
-
-    final expected = Hmac(sha256, secret).convert(jwt.signingInputBytes);
-
-    // Digests are compared in constant time, as a signature check must be.
-    return expected == Digest(jwt.signatureBytes);
-  } on FormatException {
-    // Not a JWT, or its signature is not base64url-encoded.
-    return false;
-  }
-}
-```
-
-A token with a valid signature can still be expired, or meant for someone
-else: check `jwt.isExpired()`, `jwt.isNotYetValid()`, `jwt.issuer` and
-`jwt.audience` as well. For a token that is signed with a key pair (`RS256`,
-`ES256`), give the same values to a library that implements that algorithm.
-
 #### One-line helpers
 
 `JwtToken` offers shortcuts for when you need a single thing from a token.
@@ -257,12 +304,13 @@ The Flutter SDK version (and the Dart SDK bundled with it) is pinned in
 `.fvmrc` and managed with [FVM](https://fvm.app):
 
 ```sh
-fvm install                   # install the pinned Flutter SDK
-fvm dart pub get              # resolve dependencies
-fvm dart format .             # format
-fvm dart analyze              # lint
-fvm dart test                 # run the tests on the Dart VM
-fvm dart test -p chrome       # run the tests in Chrome
+fvm install                           # install the pinned Flutter SDK
+fvm dart pub get                      # resolve dependencies
+fvm dart format .                     # format
+fvm dart analyze                      # lint
+fvm dart test                         # run the tests on the Dart VM
+fvm dart test -p chrome               # run the tests in Chrome
+fvm dart test -p chrome -c dart2wasm  # and there compiled to WebAssembly
 ```
 
 The same checks run on every push and pull request in

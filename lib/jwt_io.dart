@@ -1,7 +1,11 @@
-/// Decodes JSON Web Tokens (RFC 7519) and reads their header and claims.
+/// Decodes JSON Web Tokens (RFC 7519), reads their header and claims, and
+/// verifies their signature.
 ///
-/// The package only decodes tokens: it does **not** verify their signature.
+/// Start with `Jwt.parse`, which decodes a token **without** verifying it, and
+/// call `Jwt.verify` before you trust what the token says.
 library;
 
 export 'src/jwt.dart';
+export 'src/jwt_exception.dart';
+export 'src/jwt_key.dart' show JwtKey, JwtKeySet;
 export 'src/jwt_token.dart';

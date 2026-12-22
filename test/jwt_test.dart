@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:jwt_io/jwt_io.dart';
 import 'package:test/test.dart';
 
@@ -17,44 +16,6 @@ const _token = '$_header.$_payload.$_signature';
 
 const _second = Duration(seconds: 1);
 const _minute = Duration(minutes: 1);
-
-/// The example of a token signed with HMAC SHA-256 from RFC 7515, appendix
-/// A.1, and the key it is signed with.
-const _rfcToken =
-    'eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
-const _rfcKey =
-    'AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow';
-
-/// The signature check that the README shows, kept the same as it is there
-/// so that these tests cover what the README promises.
-bool _isSignedWith(String token, List<int> secret) {
-  try {
-    final jwt = Jwt.parse(token);
-
-    // Accept only the algorithm you expect, never the one the token names.
-    if (jwt.algorithm != 'HS256') return false;
-
-    final expected = Hmac(sha256, secret).convert(jwt.signingInputBytes);
-
-    // Digests are compared in constant time, as a signature check must be.
-    return expected == Digest(jwt.signatureBytes);
-  } on FormatException {
-    // Not a JWT, or its signature is not base64url-encoded.
-    return false;
-  }
-}
-
-/// Signs [payload] with [secret] using HMAC SHA-256, and returns the token.
-String _signedToken(
-  Map<String, Object?> payload,
-  List<int> secret, {
-  Map<String, Object?> header = const {'alg': 'HS256', 'typ': 'JWT'},
-}) {
-  final signingInput = '${segment(header)}.${segment(payload)}';
-  final signature = Hmac(sha256, secret).convert(utf8.encode(signingInput));
-
-  return '$signingInput.${segmentOfBytes(signature.bytes)}';
-}
 
 void main() {
   final noon = DateTime.utc(2026, 1, 1, 12);
@@ -180,17 +141,55 @@ void main() {
       }
     });
 
-    test('reports JSON that is nested too deeply as a FormatException', () {
-      // Deep enough to exhaust the stack where decoding JSON is recursive.
-      const depth = 100000;
-      final token = tokenWithJson('{"a":${'[' * depth}${']' * depth}}');
+    test('decodes members that are named like the members of an object', () {
+      // On the web, a map can be an object that has these members already.
+      const names = [
+        'hasOwnProperty',
+        '__proto__',
+        'constructor',
+        'prototype',
+        'toString',
+        'valueOf',
+        'length',
+        '',
+      ];
+      final members = {for (final name in names) name: 'value of $name'};
+      final jwt = Jwt.parse(tokenWith(members, header: members));
 
-      expect(() => Jwt.tryParse(token), returnsNormally);
-      expect(
-        () => Jwt.parse(token),
-        anyOf(returnsNormally, throwsFormatException),
-      );
-      expect(() => JwtToken.isExpired(token), returnsNormally);
+      expect(jwt.header, members);
+      expect(jwt.payload, members);
+      expect(jwt.payload.keys, names);
+      expect(jwt.claim<String>('hasOwnProperty'), 'value of hasOwnProperty');
+      expect(jwt.claim<Object>('isPrototypeOf'), isNull);
+    });
+
+    test('accepts JSON that is nested as deeply as any token needs', () {
+      final arrays = '{"a":${'[' * 63}${']' * 63}}';
+      final objects = '${'{"a":' * 63}{}${'}' * 63}';
+
+      for (final json in [arrays, objects]) {
+        final jwt = Jwt.parse('${segmentOfText(json)}.${segmentOfText(json)}.');
+
+        expect('$jwt', contains('a: '));
+      }
+    });
+
+    test('throws a FormatException for JSON that is nested too deeply', () {
+      // The largest depth exhausts the stack where decoding is recursive.
+      for (final depth in [64, 5000, 100000]) {
+        final arrays = '{"a":${'[' * depth}${']' * depth}}';
+        final objects = '${'{"a":' * depth}{}${'}' * depth}';
+
+        for (final json in [arrays, objects]) {
+          final segment = segmentOfText(json);
+
+          for (final token in ['$_header.$segment.', '$segment.$_payload.']) {
+            expect(() => Jwt.parse(token), throwsFormatException);
+            expect(Jwt.tryParse(token), isNull);
+            expect(JwtToken.isExpired(token), isTrue);
+          }
+        }
+      }
     });
   });
 
@@ -719,6 +718,14 @@ void main() {
       expect(jwt.claim<double>('huge'), 1e30);
     });
 
+    test('never returns a whole number that the web has rounded', () {
+      const digits = '9007199254740993';
+      final jwt = Jwt.parse(tokenWithJson('{"id":$digits}'));
+
+      // The web rounds the number to one that ends with a 2.
+      expect('${jwt.claim<int>('id')}', anyOf(digits, 'null'));
+    });
+
     test('infers the type from where the claim is used', () {
       final String? email = jwt.claim('email');
       final bool isVerified = jwt.claim('email_verified') ?? false;
@@ -986,73 +993,6 @@ void main() {
       first.fillRange(0, first.length, 0);
 
       expect(jwt.signatureBytes, expected);
-    });
-  });
-
-  group('a signature check, as the README shows it,', () {
-    final secret = utf8.encode('a-secret-of-at-least-256-bits-!!');
-    final token = _signedToken({'sub': 'jane', 'scope': 'read'}, secret);
-
-    test('accepts the token of RFC 7515 with the key of RFC 7515', () {
-      final key = base64Url.decode(base64Url.normalize(_rfcKey));
-
-      expect(_isSignedWith(_rfcToken, key), isTrue);
-    });
-
-    test('accepts a token that is signed with the secret', () {
-      expect(_isSignedWith(token, secret), isTrue);
-    });
-
-    test('rejects a token that is signed with another secret', () {
-      expect(_isSignedWith(token, utf8.encode('another-secret')), isFalse);
-      expect(_isSignedWith(_rfcToken, secret), isFalse);
-    });
-
-    test('rejects a token whose payload was changed', () {
-      final [header, _, signature] = token.split('.');
-      final forged = segment({'sub': 'jane', 'scope': 'read admin'});
-
-      expect(_isSignedWith('$header.$forged.$signature', secret), isFalse);
-    });
-
-    test('rejects a token whose header was changed', () {
-      final [_, payload, signature] = token.split('.');
-      final forged = segment({'alg': 'HS256', 'typ': 'JWT', 'kid': 'other'});
-
-      expect(_isSignedWith('$forged.$payload.$signature', secret), isFalse);
-    });
-
-    test('rejects a token whose signature was changed or removed', () {
-      final [header, payload, signature] = token.split('.');
-      final flipped = signature.startsWith('A') ? 'B' : 'A';
-
-      for (final forged in [
-        '',
-        signature.substring(0, signature.length - 4),
-        '$flipped${signature.substring(1)}',
-        '${signature}AAAA',
-        'not base64!',
-      ]) {
-        expect(_isSignedWith('$header.$payload.$forged', secret), isFalse);
-      }
-    });
-
-    test('rejects a token that names another algorithm', () {
-      for (final algorithm in ['none', 'HS512', 'RS256', 'hs256', null, 1]) {
-        final other = _signedToken(
-          {'sub': 'jane'},
-          secret,
-          header: {'alg': algorithm, 'typ': 'JWT'},
-        );
-
-        expect(_isSignedWith(other, secret), isFalse);
-      }
-    });
-
-    test('rejects what is not a token', () {
-      for (final input in ['', 'an-opaque-access-token', 'Bearer $token']) {
-        expect(_isSignedWith(input, secret), isFalse);
-      }
     });
   });
 

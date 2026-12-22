@@ -48,6 +48,9 @@ jobs:
       - name: Run tests in Chrome
         run: dart test --platform chrome
 
+      - name: Run tests in Chrome, compiled to WebAssembly
+        run: dart test --platform chrome --compiler dart2wasm
+
       - name: Check the package can be published
         run: dart pub publish --dry-run
 

@@ -17,6 +17,8 @@ reads it can use it until it expires. Make one up for the report.
 
 ## What is not a vulnerability
 
-JWT_IO decodes tokens and does not verify their signature, which is documented.
-That a forged token decodes without errors is therefore expected. A mistake in
-the signature check that the README shows is a vulnerability: please report it.
+`Jwt.parse` decodes a token and does not verify it, which is documented. That a
+forged token decodes without errors is therefore expected.
+
+A token that `Jwt.verify` or `Jwt.isSignedBy` accepts although it should not is a
+vulnerability: please report it.

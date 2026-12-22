@@ -1,3 +1,38 @@
+## 2.2.0
+
+### Added
+
+- `Jwt.verify()`, which verifies the signature of a token and checks its claims
+  in one call: the issuer, the audience, the expiration time and the "not
+  before" time, with an optional `leeway`.
+- `JwtKey`, the key that a token is verified with. `JwtKey.fromJwk` reads a
+  public key for `RS256` or `ES256`, and `JwtKey.hs256` takes the shared secret
+  of `HS256`.
+- `JwtKeySet`, the public keys that an issuer publishes as a JWK Set (JWKS), and
+  `JwtKeySet.keyFor()`, which finds the key of a token.
+- `Jwt.validateClaims()`, which checks the claims without the signature, and
+  `Jwt.isSignedBy()`, which checks the signature without the claims.
+- `JwtException`, the reason why a token is not accepted, with one subclass for
+  each reason: `JwtSignatureException`, `JwtClaimException`,
+  `JwtNotYetValidException` and `JwtExpiredException`.
+
+### Fixed
+
+- On the web, a token with a claim or a header parameter called
+  `hasOwnProperty` could not be parsed, and caused an error that is not a
+  `FormatException`.
+- A token whose JSON is nested more than 64 levels deep is now rejected with a
+  `FormatException` on every platform. Before, such a token could be parsed, and
+  `Jwt.toString()` could then run out of stack.
+
+### Other
+
+- The package now has two dependencies: `package:crypto` and `package:ktx`.
+- The signature checks are tested with the test vectors of
+  [Project Wycheproof](https://github.com/C2SP/wycheproof), which contain known
+  attacks.
+- The tests also run in WebAssembly in GitHub Actions.
+
 ## 2.1.1
 
 - Added a logo, which pub.dev shows in its search results.
