@@ -5,15 +5,27 @@
 [![coverage](https://coveralls.io/repos/github/glynskyi/jwt-io/badge.svg?branch=main)](https://coveralls.io/github/glynskyi/jwt-io?branch=main)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-JSON Web Tokens are an open, industry standard RFC 7519 method for representing claims securely between two parties.
+A JWT decoder and parser for Dart and Flutter. JWT_IO decodes a JSON Web Token
+(JWT, RFC 7519), such as the access token or the ID token that an OAuth 2.0 or
+OpenID Connect (OIDC) sign-in gives your app, and reads its header, its
+payload and its claims with proper Dart types: who issued the token, which
+scopes it grants, when it expires.
 
-JWT_IO decodes a JWT and reads its header and its claims, such as who issued
-it and when it expires, with proper Dart types. It has no dependencies and
-runs everywhere Dart does, including the web.
+- **Typed claims.** `jwt.expiresAt` is a `DateTime?` and `jwt.audience` is a
+  `List<String>`. Your own claims are read with their type too.
+- **Expiration handled for you.** Know if a token is expired, allow a leeway
+  for clock skew, and refresh the token before its expiry.
+- **Ready for HTTP.** Parse the `Bearer` token of an `Authorization` header
+  and read its OAuth scopes.
+- **Predictable.** An invalid token is always a `FormatException`, and the
+  package behaves the same on the Dart VM, on the web and in WebAssembly
+  (Wasm).
+- **No dependencies.**
 
 > **JWT_IO does not verify signatures.** Anyone can craft a token that decodes
 > without errors. Use the decoded claims to drive your UI or to decide when to
-> refresh a token, and never to decide whether a token can be trusted.
+> refresh a token, and never to decide whether a token can be trusted, unless
+> you [verify its signature](#verify-the-signature) first.
 
 ## Getting started
 
@@ -94,6 +106,21 @@ final authenticatedAt = jwt.dateClaim('auth_time');
 final roles = jwt.stringListClaim('roles');
 ```
 
+#### Read the scopes
+
+The scopes of an OAuth 2.0 access token are a list, whether the issuer wrote
+them as one string or as an array, in the `scope` claim or in the `scp` claim:
+
+```dart
+final jwt = Jwt.parse(token);
+
+print(jwt.scopes); // [openid, profile, orders:read]
+
+if (jwt.hasScope('orders:read')) {
+  // Show the orders.
+}
+```
+
 #### Know if the token is expired
 
 ```dart
@@ -111,6 +138,9 @@ print(jwt.isNotYetValid());
 ```
 
 #### Know when to refresh the token
+
+Refresh a token shortly before it stops working, so that the session of the
+user is not interrupted:
 
 ```dart
 final jwt = Jwt.parse(token);
@@ -135,18 +165,53 @@ uses it easy to test:
 jwt.isExpired(now: DateTime.utc(2030));
 ```
 
-#### Verify the signature with another library
+#### Read the token of an Authorization header
 
-JWT_IO exposes what a signature check needs, so that you can verify a token
-with the cryptography library of your choice:
+On a server, or in an HTTP interceptor, the token is the value of the
+`Authorization` header. `Jwt.fromAuthorizationHeader` takes that value as it
+is:
 
 ```dart
-final jwt = Jwt.parse(token);
-
-jwt.algorithm; // for example: HS256
-jwt.signingInput; // the encoded header and payload, the data that is signed
-jwt.signature; // the encoded signature
+final jwt = Jwt.fromAuthorizationHeader('Bearer eyJhbGciOiJIUzI1NiJ9...');
 ```
+
+It throws a `FormatException` if the value is not `Bearer` followed by a JWT.
+`Jwt.tryFromAuthorizationHeader` returns `null` instead.
+
+#### Verify the signature
+
+JWT_IO does not verify signatures itself, and gives you what a signature check
+needs: `jwt.algorithm`, `jwt.signingInputBytes` (the data that is signed) and
+`jwt.signatureBytes` (the decoded signature). With
+[`package:crypto`](https://pub.dev/packages/crypto), a token that is signed
+with HMAC SHA-256 (`HS256`) is verified like this:
+
+```dart
+import 'package:crypto/crypto.dart';
+import 'package:jwt_io/jwt_io.dart';
+
+bool isSignedWith(String token, List<int> secret) {
+  try {
+    final jwt = Jwt.parse(token);
+
+    // Accept only the algorithm you expect, never the one the token names.
+    if (jwt.algorithm != 'HS256') return false;
+
+    final expected = Hmac(sha256, secret).convert(jwt.signingInputBytes);
+
+    // Digests are compared in constant time, as a signature check must be.
+    return expected == Digest(jwt.signatureBytes);
+  } on FormatException {
+    // Not a JWT, or its signature is not base64url-encoded.
+    return false;
+  }
+}
+```
+
+A token with a valid signature can still be expired, or meant for someone
+else: check `jwt.isExpired()`, `jwt.isNotYetValid()`, `jwt.issuer` and
+`jwt.audience` as well. For a token that is signed with a key pair (`RS256`,
+`ES256`), give the same values to a library that implements that algorithm.
 
 #### One-line helpers
 
@@ -157,9 +222,11 @@ Each call decodes the token again:
 const token = 'Your JWT';
 
 final header = JwtToken.header(token); // Map<String, dynamic>
-final payload = JwtToken.payload(token); // Map<String, dynamic>
+final payload = JwtToken.payload(token); // or JwtToken.decode(token)
+final payloadOrNull = JwtToken.tryDecode(token); // null for an invalid token
 final hasExpired = JwtToken.isExpired(token); // true for an invalid token too
 final expirationDate = JwtToken.getExpirationDate(token); // in local time
+final remainingTime = JwtToken.getRemainingTime(token); // negative once expired
 final tokenTime = JwtToken.getTokenTime(token); // how old the token is
 ```
 
@@ -198,3 +265,8 @@ fvm dart test -p chrome       # run the tests in Chrome
 
 The same checks run on every push and pull request in
 [GitHub Actions](.github/workflows/ci.yml).
+
+---
+
+If JWT_IO saves you time, a like on
+[pub.dev](https://pub.dev/packages/jwt_io) helps other developers find it.

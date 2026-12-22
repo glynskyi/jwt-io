@@ -42,6 +42,20 @@ void main() {
   // Any other claim can be read with its type too.
   stdout.writeln(jwt.claim<String>('name')); // Gustavo
 
+  // A token can be read straight from the value of an Authorization header,
+  // and the scopes that an OAuth 2.0 access token grants are a list.
+  const authorization =
+      'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwic2NvcGUiOiJvcGVuaWQgcHJvZmlsZSBvcmRlcnM6cmVhZCJ9.hKjXiwMzje_hKuJ0SNpVYsm4qSU6zlVk5mXHBczRy_k';
+  final accessToken = Jwt.fromAuthorizationHeader(authorization);
+
+  stdout.writeln(accessToken.scopes); // [openid, profile, orders:read]
+  stdout.writeln(accessToken.hasScope('orders:read')); // true
+
+  // The signature is not verified, but what a signature check needs is there
+  // as bytes. The README shows how to verify a token with package:crypto.
+  stdout.writeln(accessToken.signingInputBytes.length); // 113
+  stdout.writeln(accessToken.signatureBytes.length); // 32
+
   // JwtToken offers one-line shortcuts for when you need a single thing.
   stdout.writeln(JwtToken.payload(token)['name']); // Gustavo
   stdout.writeln(JwtToken.isExpired(token)); // false

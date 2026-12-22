@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Every Monday, to notice when a new Dart or Flutter release, or a change in
+  # how pub.dev scores packages, costs the package pub points.
+  schedule:
+    - cron: '0 6 * * 1'
 
 permissions:
   contents: read
@@ -52,3 +56,26 @@ jobs:
         with:
           file: coverage/lcov.info
           fail-on-error: false
+
+  pub-points:
+    name: Pub points
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      # pub.dev scores a package with the latest stable SDK, whatever version
+      # is pinned for development, so this job does not use the pinned one.
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install pana
+        run: dart pub global activate pana
+
+      # pana is the tool that pub.dev scores packages with. It fails here as
+      # soon as the package is granted fewer points than the maximum.
+      - name: Check that the package keeps all its pub points
+        run: dart pub global run pana --exit-code-threshold 0 .

@@ -43,12 +43,38 @@ void main() {
     for (final malformed in malformedTokens) {
       expect(() => JwtToken.header(malformed), throwsFormatException);
       expect(() => JwtToken.payload(malformed), throwsFormatException);
+      expect(() => JwtToken.decode(malformed), throwsFormatException);
       expect(
         () => JwtToken.getExpirationDate(malformed),
         throwsFormatException,
       );
+      expect(() => JwtToken.getRemainingTime(malformed), throwsFormatException);
       expect(() => JwtToken.getTokenTime(malformed), throwsFormatException);
     }
+  });
+
+  test('decode returns the payload', () {
+    expect(JwtToken.decode(token), JwtToken.payload(token));
+    expect(JwtToken.decode(token)['name'], 'Gustavo');
+  });
+
+  test('tryDecode returns the payload', () {
+    expect(JwtToken.tryDecode(token), JwtToken.payload(token));
+  });
+
+  test('tryDecode returns null for an invalid token', () {
+    for (final malformed in malformedTokens) {
+      expect(JwtToken.tryDecode(malformed), isNull);
+    }
+  });
+
+  test('decode and tryDecode return copies that can be modified', () {
+    final decoded = JwtToken.decode(token)..remove('exp');
+    final tried = JwtToken.tryDecode(token)!..['extra'] = true;
+
+    expect(decoded, hasLength(3));
+    expect(tried, hasLength(5));
+    expect(JwtToken.decode(token), hasLength(4));
   });
 
   test('isExpired? Valid and no expired token', () {
@@ -108,6 +134,27 @@ void main() {
   test('Expiration date of a token that does not expire', () {
     expect(
       () => JwtToken.getExpirationDate(tokenWith({'sub': '1234567890'})),
+      throwsFormatException,
+    );
+  });
+
+  test('Remaining time', () {
+    final expiresAt = DateTime.utc(2120, 1, 13, 19, 4, 18);
+    final expected = expiresAt.difference(DateTime.now());
+
+    expect(
+      JwtToken.getRemainingTime(token).inSeconds,
+      closeTo(expected.inSeconds, 5),
+    );
+  });
+
+  test('Remaining time of an expired token is negative', () {
+    expect(JwtToken.getRemainingTime(expiredToken).isNegative, isTrue);
+  });
+
+  test('Remaining time of a token that does not expire', () {
+    expect(
+      () => JwtToken.getRemainingTime(tokenWith({'sub': '1234567890'})),
       throwsFormatException,
     );
   });

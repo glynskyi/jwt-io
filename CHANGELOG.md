@@ -1,3 +1,23 @@
+## 2.1.0
+
+### Added
+
+- `Jwt.fromAuthorizationHeader` and `Jwt.tryFromAuthorizationHeader`, which
+  read the token of an HTTP `Authorization` header: `Bearer <token>`.
+- `Jwt.scopes`, the scopes of an OAuth 2.0 access token as a list, read from
+  the `scope` claim or from the `scp` claim, and `Jwt.hasScope()`.
+- `Jwt.signatureBytes` and `Jwt.signingInputBytes`, the two values that a
+  signature check needs, as bytes. The README shows how to verify a token
+  that is signed with HMAC SHA-256 with `package:crypto`.
+- `JwtToken.decode`, another name for `JwtToken.payload`, `JwtToken.tryDecode`,
+  which returns `null` for an invalid token, and `JwtToken.getRemainingTime`.
+
+### Other
+
+- The description, the topics and the README say more precisely what the
+  package is: a JWT decoder and parser.
+- The pub points of the package are checked every week in GitHub Actions.
+
 ## 2.0.0
 
 ### Added

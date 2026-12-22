@@ -37,6 +37,21 @@ abstract final class JwtToken {
   static Map<String, dynamic> payload(String token) =>
       Map.of(Jwt.parse(token).payload);
 
+  /// Decodes [token] and returns its payload. This is another name for
+  /// [payload].
+  ///
+  /// Throws a [FormatException] if [token] is not a well-formed JWT. See
+  /// [tryDecode] for a variant that returns `null` instead.
+  static Map<String, dynamic> decode(String token) => payload(token);
+
+  /// Decodes [token] and returns its payload, or `null` if [token] is not a
+  /// well-formed JWT.
+  static Map<String, dynamic>? tryDecode(String token) =>
+      switch (Jwt.tryParse(token)) {
+        final jwt? => Map.of(jwt.payload),
+        null => null,
+      };
+
   /// Checks when the JWT must not be accepted for processing.
   ///
   /// Returns `true` if the expiration time of [token] has passed, and also if
@@ -55,6 +70,20 @@ abstract final class JwtToken {
   static DateTime getExpirationDate(String token) =>
       switch (Jwt.parse(token).expiresAt) {
         final expiresAt? => expiresAt.toLocal(),
+        null => throw const FormatException(
+          'The JWT has no "exp" claim that holds a time.',
+        ),
+      };
+
+  /// Identifies how long the JWT has left until its expiration time. The
+  /// duration is negative once that time has passed.
+  ///
+  /// Throws a [FormatException] if [token] is not a well-formed JWT, or if
+  /// it has no `exp` claim that holds a time. See [Jwt.remainingTime] for a
+  /// variant that returns `null` when the token does not expire.
+  static Duration getRemainingTime(String token) =>
+      switch (Jwt.parse(token).remainingTime()) {
+        final remainingTime? => remainingTime,
         null => throw const FormatException(
           'The JWT has no "exp" claim that holds a time.',
         ),

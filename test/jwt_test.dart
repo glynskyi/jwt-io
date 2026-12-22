@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:jwt_io/jwt_io.dart';
 import 'package:test/test.dart';
 
@@ -14,6 +17,44 @@ const _token = '$_header.$_payload.$_signature';
 
 const _second = Duration(seconds: 1);
 const _minute = Duration(minutes: 1);
+
+/// The example of a token signed with HMAC SHA-256 from RFC 7515, appendix
+/// A.1, and the key it is signed with.
+const _rfcToken =
+    'eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+const _rfcKey =
+    'AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow';
+
+/// The signature check that the README shows, kept the same as it is there
+/// so that these tests cover what the README promises.
+bool _isSignedWith(String token, List<int> secret) {
+  try {
+    final jwt = Jwt.parse(token);
+
+    // Accept only the algorithm you expect, never the one the token names.
+    if (jwt.algorithm != 'HS256') return false;
+
+    final expected = Hmac(sha256, secret).convert(jwt.signingInputBytes);
+
+    // Digests are compared in constant time, as a signature check must be.
+    return expected == Digest(jwt.signatureBytes);
+  } on FormatException {
+    // Not a JWT, or its signature is not base64url-encoded.
+    return false;
+  }
+}
+
+/// Signs [payload] with [secret] using HMAC SHA-256, and returns the token.
+String _signedToken(
+  Map<String, Object?> payload,
+  List<int> secret, {
+  Map<String, Object?> header = const {'alg': 'HS256', 'typ': 'JWT'},
+}) {
+  final signingInput = '${segment(header)}.${segment(payload)}';
+  final signature = Hmac(sha256, secret).convert(utf8.encode(signingInput));
+
+  return '$signingInput.${segmentOfBytes(signature.bytes)}';
+}
 
 void main() {
   final noon = DateTime.utc(2026, 1, 1, 12);
@@ -160,6 +201,93 @@ void main() {
 
     test('returns null instead of throwing', () {
       expect(Jwt.tryParse('an-opaque-access-token'), isNull);
+    });
+  });
+
+  group('Jwt.fromAuthorizationHeader', () {
+    test('parses the token that follows the Bearer scheme', () {
+      final jwt = Jwt.fromAuthorizationHeader('Bearer $_token');
+
+      expect(jwt, Jwt.parse(_token));
+      expect(jwt.token, _token);
+      expect(jwt.signature, _signature);
+    });
+
+    test('matches the scheme whatever its letter case', () {
+      for (final scheme in ['bearer', 'BEARER', 'bEaReR']) {
+        expect(Jwt.fromAuthorizationHeader('$scheme $_token').token, _token);
+      }
+    });
+
+    test('ignores the whitespace around the value and after the scheme', () {
+      for (final value in [
+        '  Bearer $_token',
+        'Bearer $_token  ',
+        'Bearer   $_token',
+        'Bearer\t$_token\r\n',
+      ]) {
+        expect(Jwt.fromAuthorizationHeader(value).token, _token);
+      }
+    });
+
+    final malformed = {
+      'an empty string': '',
+      'a token without a scheme': _token,
+      'a scheme without a token': 'Bearer',
+      'a scheme followed by nothing but spaces': 'Bearer   ',
+      'another scheme': 'Basic dXNlcjpwYXNzd29yZA==',
+      'a scheme that only starts like Bearer': 'Bearers $_token',
+      'no space after the scheme': 'Bearer$_token',
+      'something after the token': 'Bearer $_token extra',
+      'a token that is not a JWT': 'Bearer an-opaque-access-token',
+      'a token that is encrypted': 'Bearer $_header.a.b.c.d',
+    };
+
+    for (final MapEntry(key: description, :value) in malformed.entries) {
+      test('throws a FormatException for $description', () {
+        expect(() => Jwt.fromAuthorizationHeader(value), throwsFormatException);
+        expect(Jwt.tryFromAuthorizationHeader(value), isNull);
+      });
+    }
+
+    test('keeps the value out of the errors it throws', () {
+      for (final value in [
+        'Basic dXNlcjpwYXNzd29yZA==',
+        'Bearer $_token extra',
+        'Bearer an-opaque-access-token',
+      ]) {
+        expect(
+          () => Jwt.fromAuthorizationHeader(value),
+          throwsA(
+            isA<FormatException>()
+                .having((error) => error.source, 'source', isNull)
+                .having(
+                  (error) => '$error',
+                  'toString()',
+                  isNot(
+                    anyOf(
+                      contains('dXNlcjpwYXNzd29yZA'),
+                      contains(_payload),
+                      contains('opaque'),
+                    ),
+                  ),
+                ),
+          ),
+        );
+      }
+    });
+  });
+
+  group('Jwt.tryFromAuthorizationHeader', () {
+    test('returns the decoded token', () {
+      expect(
+        Jwt.tryFromAuthorizationHeader('Bearer $_token'),
+        Jwt.parse(_token),
+      );
+    });
+
+    test('returns null instead of throwing', () {
+      expect(Jwt.tryFromAuthorizationHeader('Basic dXNlcjpwYXNz'), isNull);
     });
   });
 
@@ -683,6 +811,247 @@ void main() {
           () => jwt.stringListClaim(name).add('x'),
           throwsUnsupportedError,
         );
+      }
+    });
+  });
+
+  group('scopes', () {
+    List<String> scopesOf(Map<String, Object?> payload) =>
+        Jwt.parse(tokenWith(payload)).scopes;
+
+    test('are read from a string in which spaces separate them', () {
+      final scopes = scopesOf({'scope': 'openid profile orders:write'});
+
+      expect(scopes, ['openid', 'profile', 'orders:write']);
+      expect(scopes, isA<List<String>>());
+    });
+
+    test('are read from an array of strings', () {
+      expect(
+        scopesOf({
+          'scope': ['openid', 'profile'],
+        }),
+        ['openid', 'profile'],
+      );
+      expect(
+        scopesOf({
+          'scope': ['openid', 1, null, 'profile'],
+        }),
+        ['openid', 'profile'],
+      );
+    });
+
+    test('are a list of one for a single scope', () {
+      expect(scopesOf({'scope': 'openid'}), ['openid']);
+    });
+
+    test('are read from the scp claim when there is no scope claim', () {
+      expect(scopesOf({'scp': 'read write'}), ['read', 'write']);
+      expect(
+        scopesOf({
+          'scp': ['read', 'write'],
+        }),
+        ['read', 'write'],
+      );
+      expect(scopesOf({'scope': null, 'scp': 'read'}), ['read']);
+    });
+
+    test('are read from the scope claim when the token has both', () {
+      expect(scopesOf({'scope': 'a', 'scp': 'b'}), ['a']);
+      expect(scopesOf({'scope': '', 'scp': 'b'}), isEmpty);
+      expect(scopesOf({'scope': 3, 'scp': 'b'}), isEmpty);
+    });
+
+    test('leave out the spaces that separate nothing', () {
+      expect(scopesOf({'scope': '  read   write '}), ['read', 'write']);
+    });
+
+    test('are empty when the token grants none', () {
+      for (final payload in <Map<String, Object?>>[
+        {},
+        {'scope': ''},
+        {'scope': '   '},
+        {'scope': <String>[]},
+        {'scope': 3},
+        {'scope': true},
+        {
+          'scope': {'read': true},
+        },
+      ]) {
+        expect(scopesOf(payload), isEmpty);
+      }
+    });
+
+    test('cannot be modified', () {
+      for (final payload in <Map<String, Object?>>[
+        {'scope': 'read write'},
+        {
+          'scope': ['read', 'write'],
+        },
+        {},
+      ]) {
+        expect(() => scopesOf(payload).add('admin'), throwsUnsupportedError);
+      }
+    });
+  });
+
+  group('hasScope', () {
+    final jwt = Jwt.parse(tokenWith({'scope': 'openid profile orders:write'}));
+
+    test('is true for a scope that the token grants', () {
+      expect(jwt.hasScope('openid'), isTrue);
+      expect(jwt.hasScope('orders:write'), isTrue);
+    });
+
+    test('is false for any other scope', () {
+      expect(jwt.hasScope('admin'), isFalse);
+      expect(jwt.hasScope('orders'), isFalse);
+      expect(jwt.hasScope('OpenID'), isFalse);
+      expect(jwt.hasScope('openid profile'), isFalse);
+      expect(jwt.hasScope(''), isFalse);
+    });
+
+    test('is false when the token grants no scopes', () {
+      expect(Jwt.parse(_token).hasScope('openid'), isFalse);
+    });
+  });
+
+  group('signingInputBytes', () {
+    test('are the bytes of the encoded header and payload', () {
+      final jwt = Jwt.parse(_token);
+
+      expect(jwt.signingInputBytes, utf8.encode('$_header.$_payload'));
+      expect(utf8.decode(jwt.signingInputBytes), jwt.signingInput);
+    });
+
+    test('leave out the signature, even when there is none', () {
+      final jwt = Jwt.parse('$_header.$_payload.');
+
+      expect(jwt.signingInputBytes, utf8.encode('$_header.$_payload'));
+    });
+  });
+
+  group('signatureBytes', () {
+    test('are the decoded signature', () {
+      final bytes = [for (var byte = 0; byte < 256; byte += 8) byte];
+      final jwt = Jwt.parse('$_header.$_payload.${segmentOfBytes(bytes)}');
+
+      expect(jwt.signatureBytes, bytes);
+      expect(Jwt.parse(_token).signatureBytes, hasLength(32));
+    });
+
+    test('are decoded from a signature of every length, padded or not', () {
+      for (final bytes in [
+        [1],
+        [1, 2],
+        [1, 2, 3],
+        [251, 255, 254, 62, 63],
+      ]) {
+        final unpadded = segmentOfBytes(bytes);
+        final padded = unpadded.padRight((unpadded.length + 3) ~/ 4 * 4, '=');
+
+        expect(Jwt.parse('$_header.$_payload.$unpadded').signatureBytes, bytes);
+        expect(Jwt.parse('$_header.$_payload.$padded').signatureBytes, bytes);
+      }
+    });
+
+    test('are empty for an unsecured token', () {
+      expect(Jwt.parse('$_header.$_payload.').signatureBytes, isEmpty);
+    });
+
+    test('throw a FormatException when the signature is not base64url', () {
+      for (final signature in ['not base64!', 'abcde', '!!!!', 'c2ln bmF0']) {
+        final jwt = Jwt.parse('$_header.$_payload.$signature');
+
+        expect(
+          () => jwt.signatureBytes,
+          throwsA(
+            isA<FormatException>()
+                .having((error) => error.source, 'source', isNull)
+                .having(
+                  (error) => '$error',
+                  'toString()',
+                  isNot(contains(signature)),
+                ),
+          ),
+        );
+      }
+    });
+
+    test('are a new list every time they are read', () {
+      final jwt = Jwt.parse(_token);
+      final first = jwt.signatureBytes;
+      final expected = [...first];
+
+      first.fillRange(0, first.length, 0);
+
+      expect(jwt.signatureBytes, expected);
+    });
+  });
+
+  group('a signature check, as the README shows it,', () {
+    final secret = utf8.encode('a-secret-of-at-least-256-bits-!!');
+    final token = _signedToken({'sub': 'jane', 'scope': 'read'}, secret);
+
+    test('accepts the token of RFC 7515 with the key of RFC 7515', () {
+      final key = base64Url.decode(base64Url.normalize(_rfcKey));
+
+      expect(_isSignedWith(_rfcToken, key), isTrue);
+    });
+
+    test('accepts a token that is signed with the secret', () {
+      expect(_isSignedWith(token, secret), isTrue);
+    });
+
+    test('rejects a token that is signed with another secret', () {
+      expect(_isSignedWith(token, utf8.encode('another-secret')), isFalse);
+      expect(_isSignedWith(_rfcToken, secret), isFalse);
+    });
+
+    test('rejects a token whose payload was changed', () {
+      final [header, _, signature] = token.split('.');
+      final forged = segment({'sub': 'jane', 'scope': 'read admin'});
+
+      expect(_isSignedWith('$header.$forged.$signature', secret), isFalse);
+    });
+
+    test('rejects a token whose header was changed', () {
+      final [_, payload, signature] = token.split('.');
+      final forged = segment({'alg': 'HS256', 'typ': 'JWT', 'kid': 'other'});
+
+      expect(_isSignedWith('$forged.$payload.$signature', secret), isFalse);
+    });
+
+    test('rejects a token whose signature was changed or removed', () {
+      final [header, payload, signature] = token.split('.');
+      final flipped = signature.startsWith('A') ? 'B' : 'A';
+
+      for (final forged in [
+        '',
+        signature.substring(0, signature.length - 4),
+        '$flipped${signature.substring(1)}',
+        '${signature}AAAA',
+        'not base64!',
+      ]) {
+        expect(_isSignedWith('$header.$payload.$forged', secret), isFalse);
+      }
+    });
+
+    test('rejects a token that names another algorithm', () {
+      for (final algorithm in ['none', 'HS512', 'RS256', 'hs256', null, 1]) {
+        final other = _signedToken(
+          {'sub': 'jane'},
+          secret,
+          header: {'alg': algorithm, 'typ': 'JWT'},
+        );
+
+        expect(_isSignedWith(other, secret), isFalse);
+      }
+    });
+
+    test('rejects what is not a token', () {
+      for (final input in ['', 'an-opaque-access-token', 'Bearer $token']) {
+        expect(_isSignedWith(input, secret), isFalse);
       }
     });
   });

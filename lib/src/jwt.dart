@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 /// A decoded JSON Web Token (JWT), as defined by RFC 7519.
 ///
 /// Create one with [Jwt.parse], or with [Jwt.tryParse] when the input may not
-/// be a JWT at all. The token is decoded once, and every claim is then read
-/// from the result:
+/// be a JWT at all. To read the token of an HTTP request, use
+/// [Jwt.fromAuthorizationHeader]. The token is decoded once, and every claim
+/// is then read from the result:
 ///
 /// ```dart
 /// final jwt = Jwt.parse(token);
@@ -16,8 +18,8 @@ import 'dart:convert';
 ///
 /// A [Jwt] only *decodes* a token. Its signature is **not verified**, so the
 /// claims must not be trusted to make security decisions. To verify a token
-/// with a cryptography library of your choice, use [signingInput] and
-/// [signature].
+/// with a cryptography library of your choice, use [signingInputBytes] and
+/// [signatureBytes].
 ///
 /// Parsing checks the structure of the token and nothing else. A registered
 /// claim that is present but does not have the type RFC 7519 gives it reads as
@@ -44,7 +46,8 @@ final class Jwt._(
 
   /// The third segment of the token, still base64url-encoded.
   ///
-  /// Empty for an unsecured JWT. It is neither decoded nor verified.
+  /// Empty for an unsecured JWT. It is neither decoded nor verified; see
+  /// [signatureBytes] for its decoded form.
   final String signature,
 ) {
   /// The `alg` header parameter: the algorithm used to sign the token, such
@@ -92,6 +95,17 @@ final class Jwt._(
   /// The `jti` claim: a unique identifier for the token.
   final String? jwtId = _as<String>(payload['jti']);
 
+  /// The `scope` claim: the scopes that an OAuth 2.0 access token grants.
+  ///
+  /// The claim is one string in which spaces separate the scopes. Some
+  /// issuers write an array of strings instead; both are returned as a list.
+  /// When the token has no `scope` claim, the `scp` claim that other issuers
+  /// use for the same purpose is read in its place. Empty when the token has
+  /// neither.
+  ///
+  /// See [hasScope] to look for one scope.
+  final List<String> scopes = _scopes(payload['scope'] ?? payload['scp']);
+
   /// Parses [token], a JWT in its compact serialization:
   /// `header.payload.signature`.
   ///
@@ -123,6 +137,39 @@ final class Jwt._(
   static Jwt? tryParse(String token) {
     try {
       return Jwt.parse(token);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Parses the JWT that [value] carries, where [value] is the value of an
+  /// HTTP `Authorization` header: `Bearer header.payload.signature`.
+  ///
+  /// ```dart
+  /// final jwt = Jwt.fromAuthorizationHeader('Bearer eyJhbGciOiJIUzI1NiJ9...');
+  /// ```
+  ///
+  /// The name of the scheme is matched whatever its letter case, and the
+  /// whitespace around [value] is ignored. The [token] of the result is the
+  /// JWT alone, without the scheme.
+  ///
+  /// Throws a [FormatException] if [value] is not `Bearer` followed by a
+  /// token, or if that token is not a well-formed JWT, as [Jwt.parse] does.
+  ///
+  /// The signature is not verified.
+  factory fromAuthorizationHeader(String value) =>
+      switch (_bearerCredentials.firstMatch(value)) {
+        final credentials? => Jwt.parse(credentials.group(1)!),
+        null => throw const FormatException(
+          'The Authorization header is not "Bearer" followed by a token.',
+        ),
+      };
+
+  /// Parses [value] like [Jwt.fromAuthorizationHeader], but returns `null`
+  /// instead of throwing when [value] does not carry a well-formed JWT.
+  static Jwt? tryFromAuthorizationHeader(String value) {
+    try {
+      return Jwt.fromAuthorizationHeader(value);
     } on FormatException {
       return null;
     }
@@ -166,9 +213,32 @@ final class Jwt._(
   /// of one. The list is empty when the claim is absent or holds no strings.
   List<String> stringListClaim(String name) => _stringList(payload[name]);
 
+  /// Whether the token grants [scope]: [scopes] contains it.
+  ///
+  /// ```dart
+  /// if (jwt.hasScope('orders:write')) {
+  ///   // Show the button that places an order.
+  /// }
+  /// ```
+  bool hasScope(String scope) => scopes.contains(scope);
+
   /// The part of the [token] that its [signature] is computed over: the
   /// encoded header and payload, joined by a dot.
   String get signingInput => token.substring(0, token.lastIndexOf('.'));
+
+  /// The [signingInput] as bytes, which is the form a signature algorithm
+  /// takes it in.
+  Uint8List get signingInputBytes => utf8.encode(signingInput);
+
+  /// The decoded [signature], which is the form a signature check compares
+  /// it in.
+  ///
+  /// Empty for an unsecured JWT.
+  ///
+  /// Throws a [FormatException] if the signature is not base64url-encoded.
+  /// [Jwt.parse] does not look at the signature, so a token with such a
+  /// signature can be parsed, but it cannot be valid.
+  Uint8List get signatureBytes => _decodeSignature(signature);
 
   /// Whether the token has expired: [now] is on or after [expiresAt].
   ///
@@ -259,6 +329,35 @@ List<String> _stringList(Object? value) => switch (value) {
   final List<dynamic> list => List.unmodifiable(list.whereType<String>()),
   _ => const [],
 };
+
+/// Reads a claim that lists scopes the way `scope` does: one string in which
+/// spaces separate the scopes, or an array of strings.
+List<String> _scopes(Object? value) => switch (value) {
+  final String text => List.unmodifiable(
+    text.split(' ').where((scope) => scope.isNotEmpty),
+  ),
+  _ => _stringList(value),
+};
+
+/// The value of an `Authorization` header that uses the `Bearer` scheme, with
+/// the token it carries as its first group.
+final _bearerCredentials = RegExp(
+  r'^\s*Bearer\s+(\S+)\s*$',
+  caseSensitive: false,
+);
+
+/// Decodes [signature], the base64url-encoded third segment of a token.
+Uint8List _decodeSignature(String signature) {
+  try {
+    return base64Url.decode(base64Url.normalize(signature));
+  } on FormatException {
+    // Like the errors of [_decodeJsonObject], the message does not quote
+    // what could not be decoded.
+    throw const FormatException(
+      'The signature of the JWT is not base64url-encoded.',
+    );
+  }
+}
 
 /// Reads a `NumericDate`: a JSON number of seconds since the epoch, which may
 /// have a fractional part.
