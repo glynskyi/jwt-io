@@ -1,3 +1,7 @@
+## 2.1.1
+
+- Added a logo, which pub.dev shows in its search results.
+
 ## 2.1.0
 
 ### Added

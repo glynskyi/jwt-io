@@ -72,6 +72,11 @@ jobs:
           channel: stable
           cache: true
 
+      # pana makes the thumbnail of the logo with these tools, and takes points
+      # away when it cannot.
+      - name: Install the WebP tools
+        run: sudo apt-get update && sudo apt-get install --yes webp
+
       - name: Install pana
         run: dart pub global activate pana
 

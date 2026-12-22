@@ -3,7 +3,7 @@ description: >-
   JWT decoder and parser for Dart and Flutter. Decode JSON Web Tokens, read
   their header, payload and typed claims, and check if a token is expired. No
   dependencies.
-version: 2.1.0
+version: 2.1.1
 repository: https://github.com/glynskyi/jwt-io
 issue_tracker: https://github.com/glynskyi/jwt-io/issues
 topics:
@@ -12,6 +12,11 @@ topics:
   - authentication
   - oauth
   - oidc
+screenshots:
+  - description: >-
+      The jwt_io logo: the header, the payload and the signature of a token,
+      decoded into JSON.
+    path: doc/logo.webp
 
 environment:
   sdk: ^3.14.0

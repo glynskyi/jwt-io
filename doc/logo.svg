@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="jwt_io">
+  <title>jwt_io</title>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1E0A66"/>
+      <stop offset=".5" stop-color="#5A16DB"/>
+      <stop offset="1" stop-color="#E0218A"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#8A4DFF" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#8A4DFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="header" x1="0" x2="1">
+      <stop offset="0" stop-color="#FF9A3D"/>
+      <stop offset="1" stop-color="#FF3D77"/>
+    </linearGradient>
+    <linearGradient id="payload" x1="0" x2="1">
+      <stop offset="0" stop-color="#FFE95C"/>
+      <stop offset="1" stop-color="#FFB01F"/>
+    </linearGradient>
+    <linearGradient id="signature" x1="0" x2="1">
+      <stop offset="0" stop-color="#4DFFD2"/>
+      <stop offset="1" stop-color="#1FC3FF"/>
+    </linearGradient>
+  </defs>
+  <!-- logo.webp, the thumbnail on pub.dev, is this image at 512x512 without
+       the rounded corners (rx), because pub.dev draws a square around it. -->
+  <rect width="1024" height="1024" rx="224" fill="url(#background)"/>
+  <circle cx="512" cy="512" r="460" fill="url(#glow)"/>
+  <!-- The braces of the decoded JSON. -->
+  <g fill="none" stroke="#FFF" stroke-width="76" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M344 196H304C238 196 204 236 204 300V416C204 470 176 503 120 512C176 521 204 554 204 608V724C204 788 238 828 304 828H344"/>
+    <path d="M344 196H304C238 196 204 236 204 300V416C204 470 176 503 120 512C176 521 204 554 204 608V724C204 788 238 828 304 828H344" transform="matrix(-1 0 0 1 1024 0)"/>
+  </g>
+  <!-- The three parts of a token: header, payload and signature. -->
+  <rect x="324" y="316" width="236" height="108" rx="54" fill="url(#header)"/>
+  <rect x="324" y="458" width="376" height="108" rx="54" fill="url(#payload)"/>
+  <rect x="324" y="600" width="298" height="108" rx="54" fill="url(#signature)"/>
+</svg>

@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/glynskyi/jwt-io/main/doc/logo.svg" alt="The JWT_IO logo" width="96" height="96">
+
 ## JWT_IO
 
 [![pub](https://img.shields.io/pub/v/jwt_io)](https://pub.dev/packages/jwt_io)
