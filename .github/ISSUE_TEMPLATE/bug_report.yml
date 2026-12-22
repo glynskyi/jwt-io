@@ -1,0 +1,50 @@
+name: Bug report
+description: A token is decoded incorrectly, or something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste a real token.** Anyone who reads it can use it until it
+        expires. Replace its content with made-up values first.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Code that reproduces the problem
+      description: With a made-up token, or the JSON of its header and payload.
+      render: dart
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of jwt_io
+      placeholder: 2.1.0
+    validations:
+      required: true
+  - type: input
+    id: sdk
+    attributes:
+      label: Version of Dart or Flutter
+      description: The first line of `dart --version` or `flutter --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - Android
+        - iOS
+        - Web
+        - macOS
+        - Windows
+        - Linux
+        - Server or command line

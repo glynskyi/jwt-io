@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # The package has no runtime dependencies, so only the actions that the
+  # workflow uses need to be kept up to date. One pull request for all of them.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']

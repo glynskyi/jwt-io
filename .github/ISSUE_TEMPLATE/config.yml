@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/glynskyi/jwt-io/security/advisories/new
+    about: Report a vulnerability in private, not in a public issue.
+  - name: API documentation
+    url: https://pub.dev/documentation/jwt_io/latest/
+    about: Every class and method of the package, with examples.
